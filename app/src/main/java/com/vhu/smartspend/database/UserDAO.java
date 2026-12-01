@@ -8,6 +8,11 @@ import android.database.sqlite.SQLiteDatabase;
 import com.vhu.smartspend.model.User;
 import com.vhu.smartspend.utils.PasswordUtils;
 
+/**
+ * Lớp DAO (Data Access Object) phụ trách toàn bộ thao tác đọc/ghi trên bảng `users`:
+ * đăng ký, đăng nhập, kiểm tra trùng username, đổi tên, đổi avatar, đổi hạn mức và đổi mật khẩu.
+ * Tất cả mật khẩu được băm/xác thực thông qua PasswordUtils (BCrypt) và dùng truy vấn tham số (?) chống SQL Injection.
+ */
 public class UserDAO {
     private final DatabaseHelper dbHelper;
 
@@ -15,12 +20,20 @@ public class UserDAO {
         this.dbHelper = new DatabaseHelper(context);
     }
 
+    /**
+     * Đăng ký tài khoản mới vào bảng `users`.
+     * Mật khẩu được băm bằng BCrypt trước khi lưu; nếu chèn thành công sẽ tự tạo thêm 6 danh mục mặc định.
+     *
+     * @return true nếu đăng ký thành công, false nếu thất bại
+     */
     public boolean registerUser(User user) {
         try (SQLiteDatabase db = dbHelper.getWritableDatabase()) {
             ContentValues values = new ContentValues();
             values.put("username", user.getUsername());
+            // Băm mật khẩu bằng BCrypt kèm salt ngẫu nhiên trước khi lưu xuống SQLite
             values.put("password", PasswordUtils.hashPassword(user.getPassword()));
             values.put("full_name", user.getFullName());
+            // Nếu chưa truyền hạn mức hợp lệ thì mặc định 5,000,000 VNĐ
             values.put("monthly_budget_limit", user.getMonthlyBudgetLimit() > 0 ? user.getMonthlyBudgetLimit() : 5000000);
             if (user.getAvatarUri() != null) {
                 values.put("avatar_uri", user.getAvatarUri());
@@ -28,6 +41,7 @@ public class UserDAO {
 
             long userId = db.insert("users", null, values);
             if (userId != -1) {
+                // Khởi tạo sẵn 6 danh mục Thu/Chi cơ bản cho người dùng mới
                 DatabaseHelper.seedDefaultCategoriesForUser(db, userId);
                 return true;
             }
@@ -35,6 +49,13 @@ public class UserDAO {
         return false;
     }
 
+    /**
+     * Xác thực đăng nhập theo username và password.
+     * Chỉ truy vấn theo username rồi đối chiếu mật khẩu bằng PasswordUtils.verifyPassword().
+     * Nếu gặp tài khoản cũ chưa băm (plaintext) mà đăng nhập đúng -> tự động băm BCrypt và lưu cập nhật lại DB.
+     *
+     * @return đối tượng User nếu đăng nhập hợp lệ, ngược lại trả về null
+     */
     public User checkLogin(String username, String password) {
         User matchedUser = null;
         boolean needsHashUpgrade = false;
@@ -47,10 +68,12 @@ public class UserDAO {
                 if (PasswordUtils.verifyPassword(password, storedPassword)) {
                     matchedUser = new User(c.getInt(0), c.getString(1), storedPassword, c.getString(3), c.getDouble(4));
                     matchedUser.setAvatarUri(c.getString(5));
+                    // Đánh dấu nâng cấp ngầm sang BCrypt nếu mật khẩu cũ đang lưu dạng chữ thường
                     needsHashUpgrade = !PasswordUtils.isHashed(storedPassword);
                 }
             }
         }
+        // Thực hiện UPDATE sau khi đã đóng kết nối đọc ở trên
         if (matchedUser != null && needsHashUpgrade) {
             String newHash = PasswordUtils.hashPassword(password);
             updatePasswordHash(matchedUser.getUserId(), newHash);
@@ -59,6 +82,9 @@ public class UserDAO {
         return matchedUser;
     }
 
+    /**
+     * Kiểm tra tên đăng nhập đã tồn tại trong bảng `users` hay chưa (dùng khi Đăng ký).
+     */
     public boolean checkUsernameExists(String username) {
         try (SQLiteDatabase db = dbHelper.getReadableDatabase();
              Cursor c = db.rawQuery("SELECT user_id FROM users WHERE username = ?", new String[]{username})) {
@@ -66,6 +92,10 @@ public class UserDAO {
         }
     }
 
+    /**
+     * Lấy thông tin đầy đủ của người dùng theo userId.
+     * Dùng ở MainActivity (xác thực phiên còn tồn tại) và SettingFragment (nạp hạn mức, avatar).
+     */
     public User getUserById(int userId) {
         try (SQLiteDatabase db = dbHelper.getReadableDatabase();
              Cursor c = db.rawQuery(
@@ -80,6 +110,9 @@ public class UserDAO {
         return null;
     }
 
+    /**
+     * Cập nhật họ và tên hiển thị (`full_name`) của người dùng.
+     */
     public void updateFullName(int userId, String fullName) {
         try (SQLiteDatabase db = dbHelper.getWritableDatabase()) {
             ContentValues cv = new ContentValues();
@@ -88,6 +121,9 @@ public class UserDAO {
         }
     }
 
+    /**
+     * Cập nhật hạn mức chi tiêu tháng (`monthly_budget_limit`) của người dùng.
+     */
     public void updateMonthlyLimit(int userId, double limit) {
         try (SQLiteDatabase db = dbHelper.getWritableDatabase()) {
             ContentValues cv = new ContentValues();
@@ -96,6 +132,9 @@ public class UserDAO {
         }
     }
 
+    /**
+     * Cập nhật đường dẫn URI ảnh đại diện (`avatar_uri`); truyền null để xóa ảnh đại diện.
+     */
     public void updateAvatarUri(int userId, String avatarUri) {
         try (SQLiteDatabase db = dbHelper.getWritableDatabase()) {
             ContentValues cv = new ContentValues();
@@ -104,6 +143,10 @@ public class UserDAO {
         }
     }
 
+    /**
+     * Xác minh mật khẩu hiện tại trước khi cho phép đổi mật khẩu ở SettingFragment.
+     * Tự động nâng cấp sang mã băm BCrypt nếu tài khoản cũ vẫn đang lưu dạng plaintext.
+     */
     public boolean checkPassword(int userId, String password) {
         String storedPassword = null;
         try (SQLiteDatabase db = dbHelper.getReadableDatabase();
@@ -122,10 +165,16 @@ public class UserDAO {
         return true;
     }
 
+    /**
+     * Đổi mật khẩu mới: băm mật khẩu mới bằng BCrypt rồi ghi vào cột `password`.
+     */
     public boolean updatePassword(int userId, String newPassword) {
         return updatePasswordHash(userId, PasswordUtils.hashPassword(newPassword));
     }
 
+    /**
+     * Hàm nội bộ thực hiện lệnh SQL UPDATE chuỗi mật khẩu đã băm vào bảng `users`.
+     */
     private boolean updatePasswordHash(int userId, String hashedPassword) {
         try (SQLiteDatabase db = dbHelper.getWritableDatabase()) {
             ContentValues cv = new ContentValues();

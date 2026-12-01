@@ -22,10 +22,13 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Màn hình hiển thị danh sách giao dịch của một danh mục theo ngày (dùng ListView + BaseAdapter).
+ * Màn hình khoan sâu (drill-down) từ StatisticFragment: hiển thị toàn bộ giao dịch của 1 danh mục
+ * trong 1 khoảng thời gian cụ thể, được gom nhóm theo từng ngày trong ListView (dùng CategoryTransactionAdapter).
+ * Bấm vào 1 dòng giao dịch sẽ chuyển thẳng sang AddEditTransactionActivity để chỉnh sửa.
  */
 public class CategoryTransactionsActivity extends AppCompatActivity {
 
+    // 7 khóa Intent Extra nhận từ StatisticFragment.openCategoryTransactions()
     public static final String EXTRA_CATEGORY_ID = "category_id";
     public static final String EXTRA_CATEGORY_NAME = "category_name";
     public static final String EXTRA_CATEGORY_ICON_EMOJI = "category_icon_emoji";
@@ -37,6 +40,7 @@ public class CategoryTransactionsActivity extends AppCompatActivity {
     private BudgetDAO budgetDAO;
     private SessionManager sessionManager;
 
+    // Dữ liệu ngữ cảnh của danh mục & kỳ thời gian đang xem
     private int categoryId = -1;
     private String datePrefix = "";
     private String periodDisplay = "";
@@ -44,6 +48,7 @@ public class CategoryTransactionsActivity extends AppCompatActivity {
 
     private TextView tvCatSub, tvCatTotal, tvEmpty;
     private ListView lvTransactions;
+    // Danh sách phẳng gồm xen kẽ dòng Header ngày và các dòng Transaction của ngày đó
     private final List<RowItem> rowList = new ArrayList<>();
     private CategoryTransactionAdapter adapter;
 
@@ -55,7 +60,7 @@ public class CategoryTransactionsActivity extends AppCompatActivity {
         budgetDAO = new BudgetDAO(this);
         sessionManager = new SessionManager(this);
 
-        // Nhận dữ liệu từ StatisticFragment truyền sang bằng Intent
+        // Nhận đầy đủ 7 dữ liệu từ StatisticFragment truyền sang bằng Intent (kèm giá trị mặc định an toàn)
         Intent intent = getIntent();
         categoryId = intent.getIntExtra(EXTRA_CATEGORY_ID, -1);
         String categoryName = intent.getStringExtra(EXTRA_CATEGORY_NAME);
@@ -79,14 +84,16 @@ public class CategoryTransactionsActivity extends AppCompatActivity {
 
         findViewById(R.id.btnBackCategoryTx).setOnClickListener(v -> finish());
 
+        // Hiển thị thông tin danh mục trên thẻ tóm tắt đầu màn hình
         tvCatIcon.setBackground(CategoryUiHelper.createCircleBg(this, categoryColor, 2));
         tvCatIcon.setText(emoji);
         tvCatName.setText(categoryName);
 
+        // Khởi tạo và gắn CategoryTransactionAdapter (đa kiểu dòng: Header ngày & Item giao dịch)
         adapter = new CategoryTransactionAdapter(this, rowList, categoryName, isExpenseMode);
         lvTransactions.setAdapter(adapter);
 
-        // Nhấn vào giao dịch để chuyển sang màn hình sửa giao dịch
+        // Chạm vào dòng giao dịch (bỏ qua dòng Header) -> mở AddEditTransactionActivity để chỉnh sửa nhanh
         lvTransactions.setOnItemClickListener((parent, view, position, id) -> {
             RowItem clicked = rowList.get(position);
             if (!clicked.isHeader && clicked.transaction != null) {
@@ -97,12 +104,19 @@ public class CategoryTransactionsActivity extends AppCompatActivity {
         });
     }
 
+    /**
+     * Tự động tải lại danh sách mỗi khi quay về màn hình (sau khi sửa giao dịch ở AddEditTransactionActivity).
+     */
     @Override
     protected void onResume() {
         super.onResume();
         loadTransactions();
     }
 
+    /**
+     * Truy vấn các giao dịch của danh mục theo `datePrefix`, tính tổng tiền cả kỳ
+     * và gom nhóm giao dịch cùng ngày bằng thuật toán 2 con trỏ (Two-Pointer) độ phức tạp O(n).
+     */
     private void loadTransactions() {
         if (categoryId <= 0) {
             finish();
@@ -112,6 +126,7 @@ public class CategoryTransactionsActivity extends AppCompatActivity {
         int userId = sessionManager.getUserId() > 0 ? sessionManager.getUserId() : 1;
         List<Transaction> transactions = budgetDAO.getTransactionsByCategoryAndDatePrefix(userId, categoryId, datePrefix);
 
+        // Tính tổng tiền toàn bộ giao dịch trong danh mục ở kỳ đang xem
         double total = 0;
         for (Transaction tx : transactions) {
             total += tx.getAmount();
@@ -136,12 +151,13 @@ public class CategoryTransactionsActivity extends AppCompatActivity {
         lvTransactions.setVisibility(View.VISIBLE);
         tvEmpty.setVisibility(View.GONE);
 
-        // Gom các giao dịch cùng ngày lại (SQL đã sắp xếp mới nhất lên đầu)
+        // Gom các giao dịch cùng ngày lại (SQL đã ORDER BY transaction_date DESC nên các ngày giống nhau đứng liền kề)
         int i = 0;
         while (i < transactions.size()) {
             String dateKey = transactions.get(i).getTransactionDate();
             if (dateKey == null) dateKey = "";
 
+            // Quét con trỏ j qua toàn bộ giao dịch có cùng ngày dateKey và cộng tổng tiền trong ngày
             double dayTotal = 0;
             int j = i;
             while (j < transactions.size()) {
@@ -152,10 +168,13 @@ public class CategoryTransactionsActivity extends AppCompatActivity {
                 j++;
             }
 
+            // 1. Chèn dòng Header cho ngày dateKey kèm tổng tiền ngày đó
             rowList.add(new RowItem(dateKey, dayTotal));
+            // 2. Chèn toàn bộ các giao dịch thuộc ngày dateKey
             for (int k = i; k < j; k++) {
                 rowList.add(new RowItem(transactions.get(k)));
             }
+            // 3. Nhảy sang nhóm ngày tiếp theo
             i = j;
         }
 

@@ -12,10 +12,12 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Truy vấn thống kê thu/chi và ngân sách từ SQLite.
+ * Lớp DAO chuyên thực hiện các truy vấn tổng hợp, tính toán thống kê Thu/Chi và ngân sách
+ * phục vụ cho HomeFragment, StatisticFragment và CategoryTransactionsActivity.
  */
 public class BudgetDAO {
 
+    // Câu SELECT cơ sở dùng chung: lấy giao dịch kèm thông tin danh mục qua LEFT JOIN
     private static final String SELECT_TX =
             "SELECT t.*, c.name AS category_name, c.type AS category_type, " +
             "c.icon_name AS category_icon_name, c.color_code AS category_color_code " +
@@ -28,10 +30,14 @@ public class BudgetDAO {
     }
 
     /**
-     * Lấy hạn mức ngân sách tháng của người dùng (ưu tiên bảng budgets, nếu chưa có lấy từ users).
+     * Lấy hạn mức ngân sách tổng của tháng cho người dùng:
+     * - Ưu tiên tìm bản ghi tháng đó trong bảng `budgets` (có category_id IS NULL).
+     * - Nếu chưa có, tự động fallback sang cột `monthly_budget_limit` trong bảng `users`
+     *   (nơi SettingFragment lưu hạn mức tháng người dùng cài đặt).
      */
     public Budget getTotalMonthlyBudget(int userId, String monthYear) {
         try (SQLiteDatabase db = dbHelper.getReadableDatabase()) {
+            // Bước 1: Kiểm tra bảng budgets theo tháng cụ thể
             try (Cursor c = db.rawQuery(
                     "SELECT budget_id, user_id, month_year, limit_amount, alert_percent " +
                     "FROM budgets WHERE user_id = ? AND month_year = ? AND category_id IS NULL",
@@ -40,6 +46,7 @@ public class BudgetDAO {
                     return new Budget(c.getInt(0), c.getInt(1), null, c.getString(2), c.getDouble(3), c.getInt(4));
                 }
             }
+            // Bước 2: Fallback sang hạn mức mặc định trong bảng users
             try (Cursor c = db.rawQuery(
                     "SELECT monthly_budget_limit FROM users WHERE user_id = ?",
                     new String[]{String.valueOf(userId)})) {
@@ -51,16 +58,26 @@ public class BudgetDAO {
         return null;
     }
 
+    /**
+     * Tính tổng Thu nhập trong 1 tháng (monthYear dạng "yyyy-MM").
+     */
     public double getTotalIncomeByMonth(int userId, String monthYear) {
         return getTotalAmountByDatePrefix(userId, Category.TYPE_INCOME, monthYear);
     }
 
+    /**
+     * Tính tổng Chi tiêu trong 1 tháng (monthYear dạng "yyyy-MM").
+     */
     public double getTotalExpenseByMonth(int userId, String monthYear) {
         return getTotalAmountByDatePrefix(userId, Category.TYPE_EXPENSE, monthYear);
     }
 
     /**
-     * Tính tổng thu hoặc chi theo tiền tố ngày (yyyy-MM-dd, yyyy-MM hoặc yyyy).
+     * Tính tổng tiền Thu hoặc Chi theo tiền tố ngày:
+     * - "yyyy-MM-dd" -> lọc đúng 1 ngày
+     * - "yyyy-MM"    -> lọc cả 1 tháng
+     * - "yyyy"       -> lọc cả 1 năm
+     * Dùng COALESCE(..., 0) để khi chưa có giao dịch SQL trả 0 thay vì NULL.
      */
     public double getTotalAmountByDatePrefix(int userId, String type, String datePrefix) {
         String sql = "SELECT COALESCE(SUM(t.amount), 0) " +
@@ -73,7 +90,8 @@ public class BudgetDAO {
     }
 
     /**
-     * Tính tổng số dư khả dụng (Tổng Thu - Tổng Chi toàn thời gian).
+     * Tính tổng số dư khả dụng toàn thời gian = Tổng Thu - Tổng Chi của người dùng.
+     * Dùng biểu thức SQL CASE WHEN: khoản INCOME cộng (+amount), khoản EXPENSE trừ (-amount).
      */
     public double getTotalBalance(int userId) {
         String sql = "SELECT COALESCE(SUM(CASE WHEN c.type = 'INCOME' THEN t.amount ELSE -t.amount END), 0) " +
@@ -86,7 +104,8 @@ public class BudgetDAO {
     }
 
     /**
-     * Thống kê tổng tiền và số lượng giao dịch theo từng danh mục.
+     * Thống kê tổng tiền và số lượng giao dịch gom nhóm (GROUP BY) theo từng danh mục trong khoảng thời gian.
+     * Kết quả sắp xếp theo tổng tiền giảm dần (danh mục chi/thu nhiều nhất lên đầu).
      */
     public List<CategorySummary> getCategorySummaryByDatePrefix(int userId, String type, String datePrefix) {
         List<CategorySummary> list = new ArrayList<>();
@@ -113,7 +132,8 @@ public class BudgetDAO {
     }
 
     /**
-     * Lấy giao dịch của một danh mục theo khoảng thời gian (sắp xếp mới nhất lên đầu).
+     * Lấy danh sách giao dịch của 1 danh mục cụ thể trong 1 khoảng thời gian (phục vụ CategoryTransactionsActivity).
+     * Sắp xếp theo ngày giảm dần rồi tới ID giảm dần để các giao dịch cùng ngày luôn đứng liền kề nhau.
      */
     public List<Transaction> getTransactionsByCategoryAndDatePrefix(int userId, int categoryId, String datePrefix) {
         return queryTransactions(
@@ -123,7 +143,7 @@ public class BudgetDAO {
     }
 
     /**
-     * Lấy các giao dịch gần đây nhất cho màn hình Trang chủ.
+     * Lấy tối đa `limit` giao dịch mới nhất toàn thời gian để hiển thị ở Trang chủ (HomeFragment).
      */
     public List<Transaction> getRecentTransactions(int userId, int limit) {
         return queryTransactions(
@@ -131,6 +151,9 @@ public class BudgetDAO {
                 new String[]{String.valueOf(userId), String.valueOf(limit)});
     }
 
+    /**
+     * Hàm nội bộ dùng chung để thực thi truy vấn giao dịch và ánh xạ Cursor thành List<Transaction>.
+     */
     private List<Transaction> queryTransactions(String sql, String[] args) {
         List<Transaction> list = new ArrayList<>();
         try (SQLiteDatabase db = dbHelper.getReadableDatabase();
@@ -156,12 +179,15 @@ public class BudgetDAO {
         return list;
     }
 
+    /**
+     * Lớp DTO chứa kết quả thống kê gom nhóm của 1 danh mục (dùng cho StatisticFragment & StatisticCategoryAdapter).
+     */
     public static class CategorySummary {
-        public int categoryId;
-        public String name;
-        public String iconName;
-        public String colorCode;
-        public int transactionCount;
-        public double totalAmount;
+        public int categoryId;       // Mã danh mục
+        public String name;          // Tên danh mục
+        public String iconName;      // Mã tên icon (đổi sang emoji bằng CategoryUiHelper.getEmoji)
+        public String colorCode;     // Mã màu Hex
+        public int transactionCount; // Tổng số giao dịch trong kỳ
+        public double totalAmount;   // Tổng số tiền trong kỳ
     }
 }

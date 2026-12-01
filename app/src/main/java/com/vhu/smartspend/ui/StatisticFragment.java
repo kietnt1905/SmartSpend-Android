@@ -39,19 +39,28 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Màn hình Thống kê Thu / Chi theo Ngày / Tháng / Năm.
+ * Fragment Thống kê Thu / Chi (Tab 2 trong MainActivity).
+ * Hỗ trợ:
+ * - Lọc linh hoạt theo 3 mốc thời gian: Ngày / Tháng / Năm (có nút tiến/lùi kỳ & hộp thoại chọn ngày/tháng/năm).
+ * - Chuyển đổi giữa 2 chế độ Chi tiêu và Thu nhập, tự tính Tổng thu, Tổng chi, Chênh lệch ròng (Net Balance)
+ *   và badge % so sánh với kỳ liền trước.
+ * - Tìm kiếm danh mục theo thời gian thực (SearchView), sắp xếp 4 tiêu chí (PopupMenu)
+ *   và bấm vào từng danh mục để xem chi tiết giao dịch theo ngày (CategoryTransactionsActivity).
  */
 public class StatisticFragment extends Fragment {
 
+    // Hằng số 3 tab lọc thời gian
     private static final int TAB_DAY = 0;
     private static final int TAB_MONTH = 1;
     private static final int TAB_YEAR = 2;
 
-    private static final int SORT_PERCENT_DESC = 0;
-    private static final int SORT_PERCENT_ASC = 1;
-    private static final int SORT_TX_COUNT_DESC = 2;
-    private static final int SORT_NAME_ASC = 3;
+    // Hằng số 4 chế độ sắp xếp danh sách danh mục
+    private static final int SORT_PERCENT_DESC = 0;  // % cao nhất (tổng tiền giảm dần)
+    private static final int SORT_PERCENT_ASC = 1;   // % thấp nhất (tổng tiền tăng dần)
+    private static final int SORT_TX_COUNT_DESC = 2; // Nhiều giao dịch nhất
+    private static final int SORT_NAME_ASC = 3;      // Tên danh mục A-Z
 
+    // Các thành phần giao diện trên fragment_statistic.xml
     private TextView tabDay, tabMonth, tabYear, tabExpense, tabIncome;
     private TextView tvDateRangeDisplay, tvOverviewTitle, tvComparisonBadge, tvTotalExpenseMain;
     private MaterialCardView cardOverviewSub, cardNetBalance;
@@ -62,10 +71,12 @@ public class StatisticFragment extends Fragment {
 
     private BudgetDAO budgetDAO;
     private SessionManager sessionManager;
+    // Danh sách gốc đọc từ SQLite cho kỳ hiện tại (dùng để lọc tìm kiếm & sắp xếp trên bộ nhớ mà không phải query lại)
     private List<CategorySummary> allCategories = new ArrayList<>();
     private double currentMainTotal = 0;
 
-    private int selectedYear, selectedMonth, selectedDay;
+    // Các biến trạng thái thời gian & bộ lọc hiện tại
+    private int selectedYear, selectedMonth, selectedDay; // Lưu ý: selectedMonth chạy 0..11 theo chuẩn Calendar
     private int currentTab = TAB_MONTH;
     private boolean isExpenseMode = true;
     private int currentSortMode = SORT_PERCENT_DESC;
@@ -84,6 +95,7 @@ public class StatisticFragment extends Fragment {
         budgetDAO = new BudgetDAO(requireContext());
         sessionManager = new SessionManager(requireContext());
 
+        // Khởi tạo ngày/tháng/năm mặc định theo thời điểm hiện tại của thiết bị
         Calendar cal = Calendar.getInstance();
         selectedYear = cal.get(Calendar.YEAR);
         selectedMonth = cal.get(Calendar.MONTH);
@@ -101,12 +113,18 @@ public class StatisticFragment extends Fragment {
         }
     }
 
+    /**
+     * Tải lại số liệu thống kê mỗi khi quay về màn hình (ví dụ sau khi sửa giao dịch ở CategoryTransactionsActivity).
+     */
     @Override
     public void onResume() {
         super.onResume();
         if (budgetDAO != null) loadStatisticData();
     }
 
+    /**
+     * Ánh xạ toàn bộ view và cấu hình LinearLayoutManager dọc cho RecyclerView.
+     */
     private void initViews(View view) {
         tabDay = view.findViewById(R.id.tabDay);
         tabMonth = view.findViewById(R.id.tabMonth);
@@ -132,7 +150,11 @@ public class StatisticFragment extends Fragment {
         rvCategorySpending.setLayoutManager(new LinearLayoutManager(requireContext()));
     }
 
+    /**
+     * Gắn toàn bộ sự kiện tương tác: tab Ngày/Tháng/Năm, nút tiến/lùi kỳ, chọn lịch, tab Chi/Thu, tìm kiếm & sắp xếp.
+     */
     private void setupEvents(View view) {
+        // Dùng chung 1 listener cho cả 3 tab thời gian
         View.OnClickListener timeListener = v -> {
             if (v.getId() == R.id.tabDay) currentTab = TAB_DAY;
             else if (v.getId() == R.id.tabYear) currentTab = TAB_YEAR;
@@ -146,6 +168,7 @@ public class StatisticFragment extends Fragment {
         tabMonth.setOnClickListener(timeListener);
         tabYear.setOnClickListener(timeListener);
 
+        // Nút mũi tên lùi/tiến 1 kỳ (< và >) và bấm vào giữa để mở hộp thoại chọn kỳ nhanh
         view.findViewById(R.id.btnPrevDate).setOnClickListener(v -> {
             adjustDate(-1);
             loadStatisticData();
@@ -156,6 +179,7 @@ public class StatisticFragment extends Fragment {
         });
         view.findViewById(R.id.cardDateRangePicker).setOnClickListener(v -> openDatePicker());
 
+        // Chuyển đổi giữa 2 chế độ Chi tiêu / Thu nhập
         tabExpense.setOnClickListener(v -> {
             isExpenseMode = true;
             updateTabStyles();
@@ -167,6 +191,7 @@ public class StatisticFragment extends Fragment {
             loadStatisticData();
         });
 
+        // Lọc danh sách danh mục theo thời gian thực mỗi khi người dùng gõ từ khóa vào SearchView
         svTransactionSearch.setOnQueryTextListener(new SearchView.OnQueryTextListener() {
             @Override
             public boolean onQueryTextSubmit(String query) {
@@ -184,6 +209,9 @@ public class StatisticFragment extends Fragment {
         tvSortOrder.setOnClickListener(v -> showSortMenu());
     }
 
+    /**
+     * Tô màu nền viên thuốc nổi bật cho tab thời gian (xanh lá đậm) và tab Chi (đỏ) / Thu (xanh) đang chọn.
+     */
     private void updateTabStyles() {
         TextView[] timeTabs = {tabDay, tabMonth, tabYear};
         for (TextView tab : timeTabs) {
@@ -203,6 +231,9 @@ public class StatisticFragment extends Fragment {
                 ? null : CategoryUiHelper.createRoundedBg(requireContext(), Color.parseColor("#0B8043"), 17));
     }
 
+    /**
+     * Hiện PopupMenu gồm 4 tiêu chí sắp xếp và lập tức sắp xếp lại danh sách đang hiển thị.
+     */
     private void showSortMenu() {
         PopupMenu popup = new PopupMenu(requireContext(), tvSortOrder);
         popup.getMenu().add(0, SORT_PERCENT_DESC, 0, "% cao nhất");
@@ -225,6 +256,11 @@ public class StatisticFragment extends Fragment {
         popup.show();
     }
 
+    /**
+     * Mở bộ chọn thời gian phù hợp với tab hiện tại:
+     * - Tab Ngày: dùng DatePickerDialog chuẩn của Android.
+     * - Tab Tháng / Năm: tự dựng AlertDialog chứa bánh xe NumberPicker (Tháng T1..T12 và/hoặc Năm).
+     */
     private void openDatePicker() {
         if (currentTab == TAB_DAY) {
             new DatePickerDialog(requireContext(), (v, y, m, d) -> {
@@ -273,6 +309,9 @@ public class StatisticFragment extends Fragment {
                 .show();
     }
 
+    /**
+     * Hàm tiện ích tạo 1 cột gồm nhãn tiêu đề phía trên và bánh xe NumberPicker phía dưới.
+     */
     private LinearLayout createPickerColumn(String title, NumberPicker picker) {
         LinearLayout col = new LinearLayout(requireContext());
         col.setOrientation(LinearLayout.VERTICAL);
@@ -290,6 +329,9 @@ public class StatisticFragment extends Fragment {
         return col;
     }
 
+    /**
+     * Tăng hoặc giảm kỳ thời gian đang xem (`delta = -1` là lùi 1 kỳ, `+1` là tiến 1 kỳ).
+     */
     private void adjustDate(int delta) {
         if (currentTab == TAB_DAY) {
             Calendar cal = Calendar.getInstance();
@@ -315,6 +357,10 @@ public class StatisticFragment extends Fragment {
         updateDateDisplay();
     }
 
+    /**
+     * Ép `selectedDay` không vượt quá số ngày tối đa của tháng đang chọn
+     * (tránh lỗi ví dụ đang chọn 31/03 rồi chuyển sang tháng 2 chỉ có 28/29 ngày).
+     */
     private void clampSelectedDay() {
         Calendar cal = Calendar.getInstance();
         cal.set(selectedYear, selectedMonth, 1);
@@ -323,6 +369,9 @@ public class StatisticFragment extends Fragment {
         if (selectedDay < 1) selectedDay = 1;
     }
 
+    /**
+     * Cập nhật dòng chữ hiển thị mốc thời gian đang xem ("dd/MM/yyyy", "Tháng MM/yyyy" hoặc "Năm yyyy").
+     */
     private void updateDateDisplay() {
         if (currentTab == TAB_DAY) {
             tvDateRangeDisplay.setText(String.format(Locale.getDefault(), "%02d/%02d/%04d",
@@ -335,19 +384,25 @@ public class StatisticFragment extends Fragment {
         }
     }
 
+    /**
+     * Truy vấn toàn bộ số liệu thống kê kỳ hiện tại và kỳ trước từ BudgetDAO rồi cập nhật thẻ tổng quan + danh sách.
+     */
     private void loadStatisticData() {
         int userId = sessionManager.getUserId() > 0 ? sessionManager.getUserId() : 1;
         String datePrefix = getDatePrefix(false);
         String prevPrefix = getDatePrefix(true);
 
+        // 1. Lấy tổng chi, tổng thu của kỳ hiện tại và tính chênh lệch ròng (Thu - Chi)
         double totalExpense = budgetDAO.getTotalAmountByDatePrefix(userId, Category.TYPE_EXPENSE, datePrefix);
         double totalIncome = budgetDAO.getTotalAmountByDatePrefix(userId, Category.TYPE_INCOME, datePrefix);
         double netBalance = totalIncome - totalExpense;
 
+        // 2. Lấy số liệu kỳ liền trước cùng loại (Chi hoặc Thu) để tính % tăng/giảm
         String activeType = isExpenseMode ? Category.TYPE_EXPENSE : Category.TYPE_INCOME;
         currentMainTotal = isExpenseMode ? totalExpense : totalIncome;
         double prevAmount = budgetDAO.getTotalAmountByDatePrefix(userId, activeType, prevPrefix);
 
+        // 3. Cập nhật nhãn và bảng màu thẻ tổng quan tùy theo đang ở chế độ Chi tiêu hay Thu nhập
         if (isExpenseMode) {
             tvOverviewTitle.setText("Tổng chi tiêu");
             tvTotalExpenseMain.setText(totalExpense > 0 ? "-" + CurrencyUtils.formatVND(totalExpense) : "0 đ");
@@ -378,6 +433,7 @@ public class StatisticFragment extends Fragment {
             tvEmptyState.setText("Chưa có dữ liệu thu nhập trong khoảng thời gian này.");
         }
 
+        // 4. Cập nhật thẻ Chênh lệch ròng (dương -> xanh dương, âm -> đỏ)
         boolean isNegativeNet = netBalance < 0;
         tvNetBalance.setText(netBalance == 0 ? "0 đ"
                 : (isNegativeNet ? "-" : "+") + CurrencyUtils.formatVND(Math.abs(netBalance)));
@@ -385,12 +441,19 @@ public class StatisticFragment extends Fragment {
         cardNetBalance.setCardBackgroundColor(Color.parseColor(isNegativeNet ? "#FEF2F2" : "#EFF6FF"));
         cardNetBalance.setStrokeColor(Color.parseColor(isNegativeNet ? "#FECACA" : "#DBEAFE"));
 
+        // 5. Cập nhật nhãn % so sánh với kỳ trước
         updateComparisonBadge(currentMainTotal, prevAmount);
 
+        // 6. Tải danh sách gom nhóm theo từng danh mục rồi áp dụng bộ lọc tìm kiếm & sắp xếp
         allCategories = budgetDAO.getCategorySummaryByDatePrefix(userId, activeType, datePrefix);
         filterAndShowList(svTransactionSearch.getQuery().toString());
     }
 
+    /**
+     * Tính % tăng/giảm so với kỳ liền trước và tô màu theo ngữ nghĩa tài chính:
+     * - Chi tiêu: giảm (<= 0%) là TỐT (xanh), tăng là XẤU (đỏ).
+     * - Thu nhập: tăng (>= 0%) là TỐT (xanh), giảm là XẤU (đỏ).
+     */
     private void updateComparisonBadge(double currentAmount, double prevAmount) {
         if (prevAmount <= 0) {
             tvComparisonBadge.setVisibility(View.GONE);
@@ -406,6 +469,10 @@ public class StatisticFragment extends Fragment {
                 requireContext(), Color.parseColor(isGood ? "#D1FAE5" : "#FEE2E2"), 17));
     }
 
+    /**
+     * Lọc danh sách `allCategories` theo từ khóa tìm kiếm, sắp xếp theo `currentSortMode`
+     * và đổ vào RecyclerView thông qua StatisticCategoryAdapter.
+     */
     private void filterAndShowList(String query) {
         String keyword = query != null ? query.trim().toLowerCase(Locale.getDefault()) : "";
         List<CategorySummary> filtered = new ArrayList<>();
@@ -416,6 +483,7 @@ public class StatisticFragment extends Fragment {
             }
         }
 
+        // Sắp xếp theo 1 trong 4 tiêu chí đang chọn
         filtered.sort((a, b) -> {
             if (currentSortMode == SORT_PERCENT_ASC) return Double.compare(a.totalAmount, b.totalAmount);
             if (currentSortMode == SORT_TX_COUNT_DESC) {
@@ -439,6 +507,12 @@ public class StatisticFragment extends Fragment {
         }
     }
 
+    /**
+     * Tạo chuỗi tiền tố ngày khớp với cột `transaction_date` ("yyyy-MM-dd") trong SQLite:
+     * - TAB_DAY  : "yyyy-MM-dd" (kỳ trước lùi 1 ngày)
+     * - TAB_MONTH: "yyyy-MM"    (kỳ trước lùi 1 tháng, tự cuộn năm nếu đang tháng 1)
+     * - TAB_YEAR : "yyyy"       (kỳ trước lùi 1 năm)
+     */
     private String getDatePrefix(boolean previousPeriod) {
         if (currentTab == TAB_DAY) {
             Calendar cal = Calendar.getInstance();
@@ -462,6 +536,10 @@ public class StatisticFragment extends Fragment {
         return String.format(Locale.getDefault(), "%04d-%02d", y, m + 1);
     }
 
+    /**
+     * Callback khi người dùng chạm vào 1 dòng danh mục trong RecyclerView:
+     * đóng gói 7 Intent Extra và mở màn hình chi tiết CategoryTransactionsActivity.
+     */
     private void openCategoryTransactions(CategorySummary item) {
         int color = CategoryUiHelper.parseColor(item.colorCode, isExpenseMode ? "#D32F2F" : "#0B8043");
         Intent intent = new Intent(requireActivity(), CategoryTransactionsActivity.class);

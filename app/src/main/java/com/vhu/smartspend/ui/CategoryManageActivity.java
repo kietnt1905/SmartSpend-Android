@@ -28,8 +28,16 @@ import com.vhu.smartspend.utils.SessionManager;
 import java.util.ArrayList;
 import java.util.List;
 
+/**
+ * Màn hình Quản lý danh mục Thu/Chi (có thể mở từ SettingFragment hoặc nút "Tùy chỉnh" ở AddEditTransactionActivity).
+ * Hỗ trợ:
+ * - Tạo mới / Cập nhật danh mục với tên, loại (Chi/Thu), chọn trong 20 emoji & 12 màu sắc kèm vòng tròn xem trước.
+ * - Hiển thị toàn bộ danh mục dạng lưới (GridView + CategoryGridAdapter).
+ * - Chạm 1 ô để sửa (chạm lại lần nữa để bỏ chọn), nhấn giữ hoặc bấm nút Xóa để xóa (chặn xóa nếu đang có giao dịch).
+ */
 public class CategoryManageActivity extends AppCompatActivity {
 
+    // Các thành phần giao diện form nhập và lưới danh mục
     private EditText edtCategoryName;
     private TextView tvCategoryPreview;
     private LinearLayout layoutIconPicker, layoutColorPicker;
@@ -37,9 +45,11 @@ public class CategoryManageActivity extends AppCompatActivity {
     private Button btnSaveCategory, btnDeleteCategory;
     private GridView gvCategories;
 
+    // Lưu tham chiếu 20 ô icon và 12 ô màu để cập nhật nhanh viền/dấu tick mà không phải tạo lại view
     private final List<TextView> iconViews = new ArrayList<>();
     private final List<TextView> colorViews = new ArrayList<>();
 
+    // Giá trị icon và màu đang được chọn trên bảng chọn
     private String selectedIconName = CategoryUiHelper.ICON_NAMES[0];
     private String selectedColorHex = CategoryUiHelper.COLORS[0];
 
@@ -47,6 +57,7 @@ public class CategoryManageActivity extends AppCompatActivity {
     private SessionManager sessionManager;
     private CategoryGridAdapter gridAdapter;
     private List<Category> categoryList = new ArrayList<>();
+    // null = đang ở chế độ Tạo mới; != null = đang ở chế độ Sửa/Xóa danh mục này
     private Category selectedCategory = null;
 
     @Override
@@ -57,6 +68,7 @@ public class CategoryManageActivity extends AppCompatActivity {
         sessionManager = new SessionManager(this);
         categoryDAO = new CategoryDAO(this);
 
+        // Ánh xạ các view từ activity_category_manage.xml
         tvCategoryPreview = findViewById(R.id.tvCategoryPreview);
         edtCategoryName = findViewById(R.id.edtCategoryName);
         layoutIconPicker = findViewById(R.id.layoutIconPicker);
@@ -67,21 +79,25 @@ public class CategoryManageActivity extends AppCompatActivity {
         btnDeleteCategory = findViewById(R.id.btnDeleteCategory);
         gvCategories = findViewById(R.id.gvCategories);
 
+        // Gắn Adapter cho GridView
         gridAdapter = new CategoryGridAdapter(this, categoryList);
         gvCategories.setAdapter(gridAdapter);
 
+        // Dựng bảng chọn 20 emoji, 12 màu và tải danh sách danh mục từ SQLite
         setupIconPicker();
         setupColorPicker();
         refreshPickerSelection();
         updateActionButtons();
         loadCategories();
 
+        // Gắn sự kiện nút Quay lại, Tạo/Lưu và Xóa
         findViewById(R.id.btnBackCategory).setOnClickListener(v -> finish());
         btnSaveCategory.setOnClickListener(v -> saveCategory());
         btnDeleteCategory.setOnClickListener(v -> {
             if (selectedCategory != null) showDeleteConfirmDialog(selectedCategory);
         });
 
+        // Chạm 1 ô trên lưới: nếu bấm đúng ô đang chọn thì bỏ chọn (reset form), ngược lại đổ dữ liệu lên form để sửa
         gvCategories.setOnItemClickListener((parent, view, position, id) -> {
             Category clicked = categoryList.get(position);
             if (selectedCategory != null && selectedCategory.getCategoryId() == clicked.getCategoryId()) {
@@ -92,6 +108,7 @@ public class CategoryManageActivity extends AppCompatActivity {
             }
         });
 
+        // Nhấn giữ 1 ô trên lưới: chọn danh mục đó và mở thẳng hộp thoại xác nhận xóa
         gvCategories.setOnItemLongClickListener((parent, view, position, id) -> {
             selectedCategory = categoryList.get(position);
             populateInputs(selectedCategory);
@@ -100,6 +117,9 @@ public class CategoryManageActivity extends AppCompatActivity {
         });
     }
 
+    /**
+     * Dựng bảng chọn 20 biểu tượng emoji chia thành 2 hàng (mỗi hàng 10 ô 42dp x 42dp).
+     */
     private void setupIconPicker() {
         layoutIconPicker.removeAllViews();
         iconViews.clear();
@@ -135,6 +155,9 @@ public class CategoryManageActivity extends AppCompatActivity {
         }
     }
 
+    /**
+     * Dựng hàng chọn 12 màu sắc dạng hình tròn (34dp x 34dp).
+     */
     private void setupColorPicker() {
         layoutColorPicker.removeAllViews();
         colorViews.clear();
@@ -159,6 +182,10 @@ public class CategoryManageActivity extends AppCompatActivity {
         }
     }
 
+    /**
+     * Cập nhật trạng thái nổi bật cho ô icon đang chọn, dấu "✓" trên màu đang chọn
+     * và vòng tròn xem trước lớn (`tvCategoryPreview`) ở đầu biểu mẫu.
+     */
     private void refreshPickerSelection() {
         int selectedBg = ContextCompat.getColor(this, R.color.nav_indicator);
         int unselectedBg = ContextCompat.getColor(this, R.color.setting_pill_bg);
@@ -166,6 +193,7 @@ public class CategoryManageActivity extends AppCompatActivity {
         int checkStroke = ContextCompat.getColor(this, R.color.setting_text_primary);
         int borderColor = CategoryUiHelper.parseColor(selectedColorHex, "#0A5C36");
 
+        // Làm nổi bật ô icon đang chọn
         for (int i = 0; i < CategoryUiHelper.ICON_NAMES.length; i++) {
             boolean isSelected = CategoryUiHelper.ICON_NAMES[i].equalsIgnoreCase(selectedIconName);
             GradientDrawable bg = CategoryUiHelper.createRoundedBg(this, isSelected ? selectedBg : unselectedBg, 10);
@@ -173,6 +201,7 @@ public class CategoryManageActivity extends AppCompatActivity {
             iconViews.get(i).setBackground(bg);
         }
 
+        // Đặt dấu "✓" và viền đậm cho màu đang chọn
         for (int i = 0; i < CategoryUiHelper.COLORS.length; i++) {
             boolean isSelected = CategoryUiHelper.COLORS[i].equalsIgnoreCase(selectedColorHex);
             TextView tv = colorViews.get(i);
@@ -184,6 +213,7 @@ public class CategoryManageActivity extends AppCompatActivity {
             tv.setBackground(circle);
         }
 
+        // Cập nhật vòng tròn xem trước kết quả danh mục
         tvCategoryPreview.setText(CategoryUiHelper.getEmoji(selectedIconName));
         GradientDrawable previewBg = new GradientDrawable();
         previewBg.setShape(GradientDrawable.OVAL);
@@ -197,11 +227,17 @@ public class CategoryManageActivity extends AppCompatActivity {
         return id > 0 ? id : 1;
     }
 
+    /**
+     * Tải lại toàn bộ danh mục của user từ SQLite và cập nhật GridView.
+     */
     private void loadCategories() {
         categoryList = categoryDAO.getAllCategories(getCurrentUserId());
         gridAdapter.updateData(categoryList);
     }
 
+    /**
+     * Kiểm tra hợp lệ (không rỗng, không trùng tên trong cùng loại Thu/Chi) rồi Tạo mới hoặc Cập nhật danh mục.
+     */
     private void saveCategory() {
         String name = edtCategoryName.getText().toString().trim();
         if (TextUtils.isEmpty(name)) {
@@ -211,6 +247,7 @@ public class CategoryManageActivity extends AppCompatActivity {
 
         int userId = getCurrentUserId();
         String type = rbIncome.isChecked() ? Category.TYPE_INCOME : Category.TYPE_EXPENSE;
+        // Khi sửa cần loại trừ chính categoryId hiện tại khỏi truy vấn kiểm tra trùng tên
         int excludeId = selectedCategory != null ? selectedCategory.getCategoryId() : -1;
         if (categoryDAO.existsCategoryName(userId, name, type, excludeId)) {
             edtCategoryName.setError("Danh mục này đã tồn tại");
@@ -219,11 +256,13 @@ public class CategoryManageActivity extends AppCompatActivity {
 
         boolean ok;
         if (selectedCategory == null) {
+            // Chế độ Tạo mới
             Category cat = new Category(name, type, selectedIconName, selectedColorHex);
             cat.setUserId(userId);
             ok = categoryDAO.insertCategory(cat) > 0;
             Toast.makeText(this, ok ? "Thêm danh mục thành công!" : "Thêm thất bại!", Toast.LENGTH_SHORT).show();
         } else {
+            // Chế độ Cập nhật danh mục đang chọn
             selectedCategory.setUserId(userId);
             selectedCategory.setName(name);
             selectedCategory.setType(type);
@@ -239,6 +278,10 @@ public class CategoryManageActivity extends AppCompatActivity {
         }
     }
 
+    /**
+     * Kiểm tra ràng buộc toàn vẹn trước khi xóa: chặn ngay nếu danh mục đang có giao dịch sử dụng,
+     * đồng thời xử lý thêm mã lỗi -1 nếu bị ràng buộc khóa ngoại SQLite chặn.
+     */
     private void showDeleteConfirmDialog(Category cat) {
         if (categoryDAO.isCategoryInUse(cat.getCategoryId())) {
             Toast.makeText(this, "Không thể xóa danh mục đang có giao dịch!", Toast.LENGTH_LONG).show();
@@ -263,6 +306,9 @@ public class CategoryManageActivity extends AppCompatActivity {
                 .show();
     }
 
+    /**
+     * Đổ thông tin của danh mục vừa chọn lên form phía trên để chỉnh sửa.
+     */
     private void populateInputs(Category cat) {
         edtCategoryName.setError(null);
         edtCategoryName.setText(cat.getName());
@@ -278,6 +324,9 @@ public class CategoryManageActivity extends AppCompatActivity {
         updateActionButtons();
     }
 
+    /**
+     * Xóa sạch form và quay về chế độ Tạo mới danh mục.
+     */
     private void resetInputs() {
         selectedCategory = null;
         edtCategoryName.setError(null);
@@ -290,6 +339,9 @@ public class CategoryManageActivity extends AppCompatActivity {
         updateActionButtons();
     }
 
+    /**
+     * Cập nhật nhãn nút ("Tạo" / "Lưu") và ẩn/hiện nút "Xóa" tùy theo có đang chọn danh mục hay không.
+     */
     private void updateActionButtons() {
         btnSaveCategory.setText(selectedCategory == null ? "Tạo" : "Lưu");
         btnDeleteCategory.setVisibility(selectedCategory == null ? View.GONE : View.VISIBLE);
