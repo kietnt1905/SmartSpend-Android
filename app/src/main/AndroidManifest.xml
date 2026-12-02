@@ -35,6 +35,9 @@
             android:name=".ui.CategoryManageActivity"
             android:exported="false" />
         <activity
+            android:name=".ui.CategoryBudgetActivity"
+            android:exported="false" />
+        <activity
             android:name=".ui.CategoryTransactionsActivity"
             android:exported="false" />
         <activity

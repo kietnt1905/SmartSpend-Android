@@ -89,6 +89,9 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 new Object[]{"kietvhu", demoPasswordHash, "Nguyễn Tuấn Kiệt", 4500000});
         // Tạo sẵn 6 danh mục mặc định cho tài khoản demo (user_id = 1)
         seedDefaultCategoriesForUser(db, 1);
+        // Tạo sẵn bản ghi ngân sách tổng tháng hiện tại trong bảng `budgets` cho tài khoản demo
+        db.execSQL("INSERT INTO budgets (user_id, category_id, month_year, limit_amount, alert_percent) " +
+                "VALUES (1, NULL, strftime('%Y-%m', 'now', 'localtime'), 4500000, 80)");
     }
 
     /**

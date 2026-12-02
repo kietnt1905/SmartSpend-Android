@@ -33,16 +33,20 @@ public class UserDAO {
             // Băm mật khẩu bằng BCrypt kèm salt ngẫu nhiên trước khi lưu xuống SQLite
             values.put("password", PasswordUtils.hashPassword(user.getPassword()));
             values.put("full_name", user.getFullName());
+            double initialLimit = user.getMonthlyBudgetLimit() > 0 ? user.getMonthlyBudgetLimit() : 5000000;
             // Nếu chưa truyền hạn mức hợp lệ thì mặc định 5,000,000 VNĐ
-            values.put("monthly_budget_limit", user.getMonthlyBudgetLimit() > 0 ? user.getMonthlyBudgetLimit() : 5000000);
+            values.put("monthly_budget_limit", initialLimit);
             if (user.getAvatarUri() != null) {
                 values.put("avatar_uri", user.getAvatarUri());
             }
 
             long userId = db.insert("users", null, values);
             if (userId != -1) {
-                // Khởi tạo sẵn 6 danh mục Thu/Chi cơ bản cho người dùng mới
+                // Khởi tạo sẵn 6 danh mục Thu/Chi cơ bản và ngân sách tổng tháng hiện tại cho người dùng mới
                 DatabaseHelper.seedDefaultCategoriesForUser(db, userId);
+                db.execSQL("INSERT INTO budgets (user_id, category_id, month_year, limit_amount, alert_percent) " +
+                                "VALUES (?, NULL, strftime('%Y-%m', 'now', 'localtime'), ?, 80)",
+                        new Object[]{userId, initialLimit});
                 return true;
             }
         }
