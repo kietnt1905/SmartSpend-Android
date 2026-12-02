@@ -82,8 +82,8 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 "FOREIGN KEY(user_id) REFERENCES users(user_id) ON DELETE CASCADE, " +
                 "FOREIGN KEY(category_id) REFERENCES categories(category_id) ON DELETE CASCADE)");
 
-        // Chèn dữ liệu mẫu (Seed data) tài khoản demo kietvhu / 123456 (mật khẩu đã băm BCrypt)
-        String demoPasswordHash = PasswordUtils.hashPassword("123456");
+        // Chèn dữ liệu mẫu (Seed data) tài khoản demo kietvhu / Kiet12345@ (mật khẩu đã băm BCrypt)
+        String demoPasswordHash = PasswordUtils.hashPassword("Kiet12345@");
         db.execSQL("INSERT INTO users (username, password, full_name, monthly_budget_limit) " +
                 "VALUES (?, ?, ?, ?)",
                 new Object[]{"kietvhu", demoPasswordHash, "Nguyễn Tuấn Kiệt", 4500000});
