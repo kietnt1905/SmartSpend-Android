@@ -5,122 +5,55 @@ import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
 
+/**
+ * Lớp tiện ích chuyển đổi qua lại giữa định dạng ngày lưu trong SQLite ("yyyy-MM-dd")
+ * và định dạng ngày hiển thị cho người Việt ("dd/MM/yyyy").
+ * <p>
+ * Lưu trong DB dạng "yyyy-MM-dd" giúp SQL sắp xếp ORDER BY DESC đúng thứ tự thời gian
+ * và dễ dàng lọc theo ngày/tháng/năm bằng toán tử LIKE.
+ */
 public class DateUtils {
 
-    public static final String DB_DATE_FORMAT = "yyyy-MM-dd";
-    public static final String UI_DATE_FORMAT = "dd/MM/yyyy";
+    // Định dạng chuẩn lưu trong cột transaction_date của SQLite (ví dụ: "2026-11-26")
+    private static final String DB_FORMAT = "yyyy-MM-dd";
+    // Định dạng hiển thị trên giao diện người dùng (ví dụ: "26/11/2026")
+    private static final String UI_FORMAT = "dd/MM/yyyy";
 
     /**
-     * Lấy ngày hiện tại theo chuẩn lưu SQLite (yyyy-MM-dd)
-     */
-    public static String getCurrentDateDb() {
-        SimpleDateFormat sdf = new SimpleDateFormat(DB_DATE_FORMAT, Locale.getDefault());
-        return sdf.format(new Date());
-    }
-
-    /**
-     * Lấy ngày hiện tại theo chuẩn hiển thị giao diện (dd/MM/yyyy)
-     */
-    public static String getCurrentDateDisplay() {
-        SimpleDateFormat sdf = new SimpleDateFormat(UI_DATE_FORMAT, Locale.getDefault());
-        return sdf.format(new Date());
-    }
-
-    /**
-     * Chuyển từ định dạng SQLite (yyyy-MM-dd) sang định dạng hiển thị UI (dd/MM/yyyy)
-     * Ví dụ: "2026-11-14" -> "14/11/2026"
+     * Chuyển chuỗi ngày từ SQLite ("yyyy-MM-dd") sang chuỗi hiển thị ("dd/MM/yyyy").
+     * Nếu dữ liệu không parse được thì trả lại nguyên chuỗi gốc (hoặc chuỗi rỗng) để tránh crash.
      */
     public static String formatToDisplay(String dbDate) {
-        if (dbDate == null || dbDate.trim().isEmpty()) {
-            return "";
-        }
-        try {
-            SimpleDateFormat dbSdf = new SimpleDateFormat(DB_DATE_FORMAT, Locale.getDefault());
-            SimpleDateFormat uiSdf = new SimpleDateFormat(UI_DATE_FORMAT, Locale.getDefault());
-            Date date = dbSdf.parse(dbDate.trim());
-            return (date != null) ? uiSdf.format(date) : dbDate;
-        } catch (ParseException e) {
-            return dbDate;
-        }
+        Date date = parseDbDate(dbDate);
+        return date != null ? toDisplayString(date) : (dbDate != null ? dbDate : "");
     }
 
     /**
-     * Chuyển từ định dạng UI (dd/MM/yyyy) sang định dạng SQLite (yyyy-MM-dd)
-     * Ví dụ: "14/11/2026" -> "2026-11-14"
-     */
-    public static String formatToDb(String displayDate) {
-        if (displayDate == null || displayDate.trim().isEmpty()) {
-            return "";
-        }
-        try {
-            SimpleDateFormat uiSdf = new SimpleDateFormat(UI_DATE_FORMAT, Locale.getDefault());
-            SimpleDateFormat dbSdf = new SimpleDateFormat(DB_DATE_FORMAT, Locale.getDefault());
-            Date date = uiSdf.parse(displayDate.trim());
-            return (date != null) ? dbSdf.format(date) : displayDate;
-        } catch (ParseException e) {
-            return displayDate;
-        }
-    }
-
-    /**
-     * Format đối tượng Date sang chuỗi yyyy-MM-dd để lưu SQLite
+     * Chuyển đối tượng Date (từ Calendar / DatePickerDialog) thành chuỗi "yyyy-MM-dd" để lưu vào SQLite.
      */
     public static String toDbString(Date date) {
-        if (date == null) {
-            return "";
-        }
-        SimpleDateFormat sdf = new SimpleDateFormat(DB_DATE_FORMAT, Locale.getDefault());
-        return sdf.format(date);
+        if (date == null) return "";
+        return new SimpleDateFormat(DB_FORMAT, Locale.getDefault()).format(date);
     }
 
     /**
-     * Format đối tượng Date sang chuỗi dd/MM/yyyy để hiển thị giao diện
+     * Chuyển đối tượng Date thành chuỗi "dd/MM/yyyy" để hiển thị lên giao diện.
      */
     public static String toDisplayString(Date date) {
-        if (date == null) {
-            return "";
-        }
-        SimpleDateFormat sdf = new SimpleDateFormat(UI_DATE_FORMAT, Locale.getDefault());
-        return sdf.format(date);
+        if (date == null) return "";
+        return new SimpleDateFormat(UI_FORMAT, Locale.getDefault()).format(date);
     }
 
     /**
-     * Parse chuỗi yyyy-MM-dd từ SQLite thành đối tượng Date
+     * Phân tích chuỗi ngày "yyyy-MM-dd" đọc từ SQLite ngược lại thành đối tượng Date.
+     * Trả về null nếu chuỗi rỗng hoặc sai định dạng.
      */
     public static Date parseDbDate(String dbDate) {
-        if (dbDate == null || dbDate.trim().isEmpty()) {
-            return null;
-        }
+        if (dbDate == null || dbDate.trim().isEmpty()) return null;
         try {
-            SimpleDateFormat sdf = new SimpleDateFormat(DB_DATE_FORMAT, Locale.getDefault());
-            return sdf.parse(dbDate.trim());
+            return new SimpleDateFormat(DB_FORMAT, Locale.getDefault()).parse(dbDate.trim());
         } catch (ParseException e) {
             return null;
         }
-    }
-
-    /**
-     * Parse chuỗi dd/MM/yyyy từ UI thành đối tượng Date
-     */
-    public static Date parseDisplayDate(String displayDate) {
-        if (displayDate == null || displayDate.trim().isEmpty()) {
-            return null;
-        }
-        try {
-            SimpleDateFormat sdf = new SimpleDateFormat(UI_DATE_FORMAT, Locale.getDefault());
-            return sdf.parse(displayDate.trim());
-        } catch (ParseException e) {
-            return null;
-        }
-    }
-
-    /**
-     * Tạo chuỗi tiền tố tháng năm yyyy-MM (ví dụ: "2026-11") để Thịnh truy vấn LIKE '2026-11-%'
-     *
-     * @param year Năm (ví dụ: 2026)
-     * @param month Tháng (1 - 12)
-     */
-    public static String getMonthPrefix(int year, int month) {
-        return String.format(Locale.getDefault(), "%04d-%02d", year, month);
     }
 }

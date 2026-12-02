@@ -2,26 +2,19 @@ package com.vhu.smartspend.utils;
 
 import java.text.DecimalFormat;
 
+/**
+ * Lớp tiện ích dùng chung để định dạng số tiền sang chuẩn tiền tệ Việt Nam (VNĐ).
+ */
 public class CurrencyUtils {
 
-    private static final String VND_PATTERN = "#,### đ";
-
     /**
-     * Định dạng số tiền sang chuẩn tiền tệ Việt Nam (VND).
-     * Sử dụng DecimalFormat("#,### đ") để đồng nhất định dạng trên toàn app.
+     * Định dạng số tiền VNĐ có dấu phân cách hàng nghìn và hậu tố " đ".
+     * Ví dụ: 50000.0 -> "50,000 đ", 4500000.0 -> "4,500,000 đ".
      *
-     * @param amount Số tiền (double)
-     * @return Chuỗi định dạng ví dụ: "50,000 đ"
+     * @param amount Số tiền dạng double cần định dạng
+     * @return Chuỗi tiền tệ đã định dạng để hiển thị lên TextView
      */
     public static String formatVND(double amount) {
-        DecimalFormat decimalFormat = new DecimalFormat(VND_PATTERN);
-        return decimalFormat.format(amount);
-    }
-
-    /**
-     * Overload hỗ trợ kiểu long
-     */
-    public static String formatVND(long amount) {
-        return formatVND((double) amount);
+        return new DecimalFormat("#,### đ").format(amount);
     }
 }
