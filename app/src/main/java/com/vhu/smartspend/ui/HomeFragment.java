@@ -38,9 +38,9 @@ import java.util.Locale;
  * Fragment Trang chủ (Tab 1 trong MainActivity).
  * Hiển thị tổng quan tài chính của người dùng:
  * - Lời chào + ảnh đại diện, Tổng số dư khả dụng (toàn thời gian), Tổng Thu & Chi tháng hiện tại.
- * - Thẻ tiến độ ngân sách tháng (số ngày còn lại, đã dùng / hạn mức, thanh ProgressBar, còn lại/vượt).
+ * - Thẻ tiến độ ngân sách tháng cơ bản (số ngày còn lại, đã dùng / hạn mức, thanh ProgressBar, còn lại/vượt).
  * - Danh sách tối đa 10 giao dịch gần đây nhất (đúc bằng LayoutInflater từ `item_recent_transaction.xml`).
- * - Nút nổi (+) thêm giao dịch và tự động gọi BudgetAlertHelper khi chi vượt 100% hạn mức.
+ * - Nút nổi (+) thêm giao dịch và tự động gọi BudgetAlertHelper (cảnh báo 1 lần) khi chi vượt 100% hạn mức.
  */
 public class HomeFragment extends Fragment {
 
@@ -49,6 +49,9 @@ public class HomeFragment extends Fragment {
     // Các thành phần hiển thị thẻ tiến độ ngân sách tháng
     private TextView tvBudgetTitle, tvBudgetDaysLeft, tvBudgetUsed, tvBudgetLimit, tvBudgetRemaining;
     private ProgressBar pbHomeBudget;
+    // Khu vực hiển thị gọn ngân sách từng danh mục nằm bên trong thẻ Ngân sách tháng
+    private View layoutHomeCategoryBudgetSection;
+    private LinearLayout layoutHomeCategoryBudgets;
     // Các thành phần hiển thị danh sách giao dịch gần đây
     private TextView tvRecentCount, tvEmptyRecentTransactions;
     private LinearLayout layoutRecentTransactions;
@@ -89,6 +92,8 @@ public class HomeFragment extends Fragment {
         tvBudgetLimit = view.findViewById(R.id.tvBudgetLimit);
         pbHomeBudget = view.findViewById(R.id.pbHomeBudget);
         tvBudgetRemaining = view.findViewById(R.id.tvBudgetRemaining);
+        layoutHomeCategoryBudgetSection = view.findViewById(R.id.layoutHomeCategoryBudgetSection);
+        layoutHomeCategoryBudgets = view.findViewById(R.id.layoutHomeCategoryBudgets);
         tvRecentCount = view.findViewById(R.id.tvRecentCount);
         tvEmptyRecentTransactions = view.findViewById(R.id.tvEmptyRecentTransactions);
         layoutRecentTransactions = view.findViewById(R.id.layoutRecentTransactions);
@@ -141,17 +146,20 @@ public class HomeFragment extends Fragment {
         tvHomeIncome.setText("+" + CurrencyUtils.formatVND(income));
         tvHomeExpense.setText("-" + CurrencyUtils.formatVND(expense));
 
-        // 4. Lấy hạn mức ngân sách tháng và cập nhật thẻ tiến độ ngân sách
+        // 4. Lấy hạn mức ngân sách tháng và cập nhật thẻ tiến độ ngân sách cơ bản
         Budget monthlyBudget = budgetDAO.getTotalMonthlyBudget(userId, monthYear);
         double budgetLimit = monthlyBudget != null ? monthlyBudget.getLimitAmount() : 0;
 
         updateBudgetCard(month, expense, budgetLimit > 0 ? budgetLimit : 5000000, cal);
 
-        // 5. Hiển thị 10 giao dịch gần đây nhất
+        // 5. Hiển thị tóm tắt gọn các ngân sách theo danh mục ngay trong thẻ Ngân sách tháng
+        loadHomeCategoryBudgets(userId, monthYear);
+
+        // 6. Hiển thị 10 giao dịch gần đây nhất
         loadRecentTransactions(userId);
 
-        // 6. Kiểm tra và phát cảnh báo nếu chi tiêu tháng đã chạm/vượt 100% hạn mức
-        BudgetAlertHelper.checkAndAlertMonthlyBudget(getContext(), expense, budgetLimit);
+        // 7. Kiểm tra và phát cảnh báo 1 lần duy nhất nếu chi tiêu tháng chạm/vượt 100% hạn mức
+        BudgetAlertHelper.checkAndAlertMonthlyBudget(getContext(), userId, monthYear, expense, budgetLimit);
     }
 
     /**
@@ -196,6 +204,60 @@ public class HomeFragment extends Fragment {
         } else {
             tvBudgetRemaining.setText("Vượt ngân sách " + CurrencyUtils.formatVND(Math.abs(remaining)));
             tvBudgetRemaining.setTextColor(Color.parseColor("#C62828"));
+        }
+    }
+
+    /**
+     * Hiển thị tóm tắt gọn các ngân sách theo danh mục ngay bên trong thẻ Ngân sách tháng (không dùng icon).
+     * Ẩn hoàn toàn khu vực này nếu tháng hiện tại chưa đặt hạn mức cho danh mục nào.
+     */
+    private void loadHomeCategoryBudgets(int userId, String monthYear) {
+        List<Budget> list = budgetDAO.getCategoryBudgetsWithSpent(userId, monthYear);
+        layoutHomeCategoryBudgets.removeAllViews();
+
+        if (list.isEmpty()) {
+            layoutHomeCategoryBudgetSection.setVisibility(View.GONE);
+            return;
+        }
+        layoutHomeCategoryBudgetSection.setVisibility(View.VISIBLE);
+
+        LayoutInflater inflater = LayoutInflater.from(requireContext());
+        for (int i = 0; i < list.size(); i++) {
+            Budget b = list.get(i);
+            View row = inflater.inflate(R.layout.item_home_category_budget, layoutHomeCategoryBudgets, false);
+            if (i == list.size() - 1) {
+                ((ViewGroup.MarginLayoutParams) row.getLayoutParams()).bottomMargin = 0;
+            }
+
+            TextView tvName = row.findViewById(R.id.tvHomeCatBudgetName);
+            TextView tvInfo = row.findViewById(R.id.tvHomeCatBudgetInfo);
+            ProgressBar pb = row.findViewById(R.id.pbHomeCatBudget);
+
+            double spent = b.getSpentAmount();
+            double limit = b.getLimitAmount();
+            int alertPercent = b.getAlertPercent() > 0 ? b.getAlertPercent() : 80;
+            int rawPercent = limit > 0 ? (int) Math.round((spent * 100.0) / limit) : 0;
+
+            tvName.setText(b.getCategoryName() != null ? b.getCategoryName() : "Danh mục");
+            tvInfo.setText(CurrencyUtils.formatVND(spent) + " / " + CurrencyUtils.formatVND(limit) + " (" + rawPercent + "%)");
+            pb.setProgress(Math.min(100, Math.max(0, rawPercent)));
+
+            int barColor;
+            int textColor;
+            if (rawPercent >= 100) {
+                barColor = Color.parseColor("#DC2626");
+                textColor = Color.parseColor("#C62828");
+            } else if (rawPercent >= alertPercent) {
+                barColor = Color.parseColor("#D97706");
+                textColor = Color.parseColor("#B45309");
+            } else {
+                barColor = Color.parseColor("#0B5A4B");
+                textColor = Color.parseColor("#475569");
+            }
+            pb.setProgressTintList(ColorStateList.valueOf(barColor));
+            tvInfo.setTextColor(textColor);
+
+            layoutHomeCategoryBudgets.addView(row);
         }
     }
 

@@ -21,19 +21,24 @@ import androidx.appcompat.app.AlertDialog;
 import androidx.fragment.app.Fragment;
 
 import com.vhu.smartspend.R;
+import com.vhu.smartspend.database.BudgetDAO;
 import com.vhu.smartspend.database.UserDAO;
+import com.vhu.smartspend.model.Budget;
 import com.vhu.smartspend.model.User;
 import com.vhu.smartspend.utils.CategoryUiHelper;
 import com.vhu.smartspend.utils.CurrencyUtils;
 import com.vhu.smartspend.utils.SessionManager;
 
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Fragment Tài khoản & Cài đặt (Tab 3 trong MainActivity).
- * Cung cấp các chức năng: đổi/xóa ảnh đại diện, đổi tên hiển thị, cài đặt hạn mức chi tiêu tháng,
- * mở màn hình Quản lý danh mục, đổi mật khẩu (có xác thực BCrypt) và đăng xuất an toàn.
+ * Cung cấp các chức năng: đổi/xóa ảnh đại diện, đổi tên hiển thị, cài đặt hạn mức tháng
+ * (đồng bộ cả bảng `users` và `budgets`), mở màn hình Ngân sách theo danh mục, Quản lý danh mục,
+ * đổi mật khẩu (có xác thực BCrypt) và đăng xuất an toàn.
  */
 public class SettingFragment extends Fragment {
 
@@ -41,6 +46,7 @@ public class SettingFragment extends Fragment {
     private ImageView imgAvatar;
     private SessionManager sessionManager;
     private UserDAO userDAO;
+    private BudgetDAO budgetDAO;
     private double currentMonthlyLimit = 4500000;
 
     // Launcher chọn ảnh từ bộ nhớ thiết bị theo chuẩn Activity Result API (bắt buộc đăng ký trong onCreate)
@@ -83,6 +89,7 @@ public class SettingFragment extends Fragment {
 
         sessionManager = new SessionManager(requireContext());
         userDAO = new UserDAO(requireContext());
+        budgetDAO = new BudgetDAO(requireContext());
 
         tvUserFullName = view.findViewById(R.id.tvUserFullName);
         tvUsername = view.findViewById(R.id.tvUsername);
@@ -93,15 +100,26 @@ public class SettingFragment extends Fragment {
         bindUserInfo();
         loadMonthlyLimit();
 
-        // Gắn sự kiện cho 5 chức năng trên màn Cài đặt
+        // Gắn sự kiện cho các chức năng trên màn Cài đặt
         view.findViewById(R.id.layoutProfileAvatar).setOnClickListener(v -> showProfileOptionsDialog());
         view.findViewById(R.id.rowMonthlyLimit).setOnClickListener(v -> showEditMonthlyLimitDialog());
+        view.findViewById(R.id.btnCategoryBudget).setOnClickListener(v ->
+                startActivity(new Intent(requireActivity(), CategoryBudgetActivity.class)));
         view.findViewById(R.id.btnManageCategory).setOnClickListener(v ->
                 startActivity(new Intent(requireActivity(), CategoryManageActivity.class)));
         view.findViewById(R.id.btnChangePassword).setOnClickListener(v -> showChangePasswordDialog());
         view.findViewById(R.id.btnLogout).setOnClickListener(v -> showLogoutConfirmDialog());
 
         return view;
+    }
+
+    /**
+     * Lấy chuỗi tháng hiện tại theo chuẩn "yyyy-MM" để đồng bộ với bảng `budgets`.
+     */
+    private String getCurrentMonthYear() {
+        Calendar cal = Calendar.getInstance();
+        return String.format(Locale.getDefault(), "%04d-%02d",
+                cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1);
     }
 
     /**
@@ -148,12 +166,18 @@ public class SettingFragment extends Fragment {
     }
 
     /**
-     * Đọc hạn mức chi tiêu tháng của người dùng từ SQLite và hiển thị theo định dạng VNĐ.
+     * Đọc hạn mức chi tiêu tháng hiện tại (ưu tiên từ bảng `budgets`, fallback sang `users`).
      */
     private void loadMonthlyLimit() {
-        User user = userDAO.getUserById(sessionManager.getUserId());
-        if (user != null) {
-            currentMonthlyLimit = user.getMonthlyBudgetLimit();
+        int userId = sessionManager.getUserId();
+        Budget monthlyBudget = budgetDAO.getTotalMonthlyBudget(userId, getCurrentMonthYear());
+        if (monthlyBudget != null) {
+            currentMonthlyLimit = monthlyBudget.getLimitAmount();
+        } else {
+            User user = userDAO.getUserById(userId);
+            if (user != null) {
+                currentMonthlyLimit = user.getMonthlyBudgetLimit();
+            }
         }
         tvMonthlyLimit.setText(CurrencyUtils.formatVND(currentMonthlyLimit));
     }
@@ -299,7 +323,8 @@ public class SettingFragment extends Fragment {
     }
 
     /**
-     * Hiển thị hộp thoại nhập hạn mức chi tiêu tháng mới (chỉ cho nhập số > 0).
+     * Hiển thị hộp thoại nhập hạn mức chi tiêu tháng mới (chỉ cho nhập số > 0)
+     * và lưu đồng bộ vào cả `users` và bảng `budgets` cho tháng hiện tại.
      */
     private void showEditMonthlyLimitDialog() {
         EditText input = new EditText(requireContext());
@@ -320,8 +345,10 @@ public class SettingFragment extends Fragment {
                             Toast.makeText(requireContext(), "Hạn mức phải lớn hơn 0", Toast.LENGTH_SHORT).show();
                             return;
                         }
-                        if (sessionManager.getUserId() > 0) {
-                            userDAO.updateMonthlyLimit(sessionManager.getUserId(), newLimit);
+                        int userId = sessionManager.getUserId();
+                        if (userId > 0) {
+                            userDAO.updateMonthlyLimit(userId, newLimit);
+                            budgetDAO.saveOrUpdateBudget(userId, null, getCurrentMonthYear(), newLimit, 80);
                         }
                         currentMonthlyLimit = newLimit;
                         tvMonthlyLimit.setText(CurrencyUtils.formatVND(currentMonthlyLimit));

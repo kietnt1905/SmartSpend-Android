@@ -1,5 +1,6 @@
 package com.vhu.smartspend.database;
 
+import android.content.ContentValues;
 import android.content.Context;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
@@ -12,8 +13,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Lớp DAO chuyên thực hiện các truy vấn tổng hợp, tính toán thống kê Thu/Chi và ngân sách
- * phục vụ cho HomeFragment, StatisticFragment và CategoryTransactionsActivity.
+ * Lớp DAO chuyên thực hiện các truy vấn tổng hợp, tính toán thống kê Thu/Chi và quản lý bảng `budgets`
+ * phục vụ cho HomeFragment, StatisticFragment, SettingFragment, CategoryBudgetActivity và CategoryTransactionsActivity.
  */
 public class BudgetDAO {
 
@@ -32,12 +33,10 @@ public class BudgetDAO {
     /**
      * Lấy hạn mức ngân sách tổng của tháng cho người dùng:
      * - Ưu tiên tìm bản ghi tháng đó trong bảng `budgets` (có category_id IS NULL).
-     * - Nếu chưa có, tự động fallback sang cột `monthly_budget_limit` trong bảng `users`
-     *   (nơi SettingFragment lưu hạn mức tháng người dùng cài đặt).
+     * - Nếu chưa có, tự động fallback sang cột `monthly_budget_limit` trong bảng `users`.
      */
     public Budget getTotalMonthlyBudget(int userId, String monthYear) {
         try (SQLiteDatabase db = dbHelper.getReadableDatabase()) {
-            // Bước 1: Kiểm tra bảng budgets theo tháng cụ thể
             try (Cursor c = db.rawQuery(
                     "SELECT budget_id, user_id, month_year, limit_amount, alert_percent " +
                     "FROM budgets WHERE user_id = ? AND month_year = ? AND category_id IS NULL",
@@ -46,7 +45,6 @@ public class BudgetDAO {
                     return new Budget(c.getInt(0), c.getInt(1), null, c.getString(2), c.getDouble(3), c.getInt(4));
                 }
             }
-            // Bước 2: Fallback sang hạn mức mặc định trong bảng users
             try (Cursor c = db.rawQuery(
                     "SELECT monthly_budget_limit FROM users WHERE user_id = ?",
                     new String[]{String.valueOf(userId)})) {
@@ -56,6 +54,74 @@ public class BudgetDAO {
             }
         }
         return null;
+    }
+
+    /**
+     * Thêm mới hoặc cập nhật 1 bản ghi ngân sách vào bảng `budgets` (thử UPDATE trước, chưa có mới INSERT).
+     * - categoryId == null: ngân sách tổng tháng.
+     * - categoryId != null: ngân sách riêng cho từng danh mục.
+     */
+    public boolean saveOrUpdateBudget(int userId, Integer categoryId, String monthYear,
+                                      double limitAmount, int alertPercent) {
+        try (SQLiteDatabase db = dbHelper.getWritableDatabase()) {
+            ContentValues cv = new ContentValues();
+            cv.put("limit_amount", limitAmount);
+            cv.put("alert_percent", alertPercent);
+
+            String where = categoryId == null
+                    ? "user_id = ? AND month_year = ? AND category_id IS NULL"
+                    : "user_id = ? AND month_year = ? AND category_id = ?";
+            String[] args = categoryId == null
+                    ? new String[]{String.valueOf(userId), monthYear}
+                    : new String[]{String.valueOf(userId), monthYear, String.valueOf(categoryId)};
+
+            if (db.update("budgets", cv, where, args) > 0) {
+                return true;
+            }
+            cv.put("user_id", userId);
+            if (categoryId != null) cv.put("category_id", categoryId);
+            else cv.putNull("category_id");
+            cv.put("month_year", monthYear);
+            return db.insert("budgets", null, cv) != -1;
+        }
+    }
+
+    /**
+     * Xóa 1 bản ghi ngân sách danh mục khỏi bảng `budgets` theo budget_id và user_id.
+     */
+    public int deleteBudget(int budgetId, int userId) {
+        try (SQLiteDatabase db = dbHelper.getWritableDatabase()) {
+            return db.delete("budgets", "budget_id = ? AND user_id = ?",
+                    new String[]{String.valueOf(budgetId), String.valueOf(userId)});
+        }
+    }
+
+    /**
+     * Lấy danh sách toàn bộ ngân sách riêng theo từng danh mục trong tháng `monthYear`,
+     * kèm thông tin danh mục (JOIN `categories`) và tổng số tiền đã chi của danh mục đó trong tháng.
+     */
+    public List<Budget> getCategoryBudgetsWithSpent(int userId, String monthYear) {
+        List<Budget> list = new ArrayList<>();
+        String sql = "SELECT b.budget_id, b.user_id, b.category_id, b.month_year, b.limit_amount, b.alert_percent, " +
+                "c.name, c.icon_name, c.color_code, " +
+                "COALESCE((SELECT SUM(t.amount) FROM transactions t " +
+                "          WHERE t.user_id = b.user_id AND t.category_id = b.category_id " +
+                "          AND t.transaction_date LIKE b.month_year || '%'), 0) AS spent_amount " +
+                "FROM budgets b INNER JOIN categories c ON b.category_id = c.category_id " +
+                "WHERE b.user_id = ? AND b.month_year = ? AND b.category_id IS NOT NULL " +
+                "ORDER BY (spent_amount * 1.0 / CASE WHEN b.limit_amount > 0 THEN b.limit_amount ELSE 1 END) DESC, b.budget_id DESC";
+        try (SQLiteDatabase db = dbHelper.getReadableDatabase();
+             Cursor c = db.rawQuery(sql, new String[]{String.valueOf(userId), monthYear})) {
+            while (c.moveToNext()) {
+                Budget budget = new Budget(c.getInt(0), c.getInt(1), c.getInt(2), c.getString(3), c.getDouble(4), c.getInt(5));
+                budget.setCategoryName(c.getString(6));
+                budget.setCategoryIconName(c.getString(7));
+                budget.setCategoryColorCode(c.getString(8));
+                budget.setSpentAmount(c.getDouble(9));
+                list.add(budget);
+            }
+        }
+        return list;
     }
 
     /**
@@ -73,11 +139,7 @@ public class BudgetDAO {
     }
 
     /**
-     * Tính tổng tiền Thu hoặc Chi theo tiền tố ngày:
-     * - "yyyy-MM-dd" -> lọc đúng 1 ngày
-     * - "yyyy-MM"    -> lọc cả 1 tháng
-     * - "yyyy"       -> lọc cả 1 năm
-     * Dùng COALESCE(..., 0) để khi chưa có giao dịch SQL trả 0 thay vì NULL.
+     * Tính tổng tiền Thu hoặc Chi theo tiền tố ngày ("yyyy-MM-dd", "yyyy-MM" hoặc "yyyy").
      */
     public double getTotalAmountByDatePrefix(int userId, String type, String datePrefix) {
         String sql = "SELECT COALESCE(SUM(t.amount), 0) " +
@@ -91,7 +153,6 @@ public class BudgetDAO {
 
     /**
      * Tính tổng số dư khả dụng toàn thời gian = Tổng Thu - Tổng Chi của người dùng.
-     * Dùng biểu thức SQL CASE WHEN: khoản INCOME cộng (+amount), khoản EXPENSE trừ (-amount).
      */
     public double getTotalBalance(int userId) {
         String sql = "SELECT COALESCE(SUM(CASE WHEN c.type = 'INCOME' THEN t.amount ELSE -t.amount END), 0) " +
@@ -105,7 +166,6 @@ public class BudgetDAO {
 
     /**
      * Thống kê tổng tiền và số lượng giao dịch gom nhóm (GROUP BY) theo từng danh mục trong khoảng thời gian.
-     * Kết quả sắp xếp theo tổng tiền giảm dần (danh mục chi/thu nhiều nhất lên đầu).
      */
     public List<CategorySummary> getCategorySummaryByDatePrefix(int userId, String type, String datePrefix) {
         List<CategorySummary> list = new ArrayList<>();
@@ -133,7 +193,6 @@ public class BudgetDAO {
 
     /**
      * Lấy danh sách giao dịch của 1 danh mục cụ thể trong 1 khoảng thời gian (phục vụ CategoryTransactionsActivity).
-     * Sắp xếp theo ngày giảm dần rồi tới ID giảm dần để các giao dịch cùng ngày luôn đứng liền kề nhau.
      */
     public List<Transaction> getTransactionsByCategoryAndDatePrefix(int userId, int categoryId, String datePrefix) {
         return queryTransactions(
