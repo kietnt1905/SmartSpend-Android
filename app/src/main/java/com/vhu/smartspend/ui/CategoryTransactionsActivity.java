@@ -24,7 +24,7 @@ import java.util.List;
 /**
  * Màn hình khoan sâu (drill-down) từ StatisticFragment: hiển thị toàn bộ giao dịch của 1 danh mục
  * trong 1 khoảng thời gian cụ thể, được gom nhóm theo từng ngày trong ListView (dùng CategoryTransactionAdapter).
- * Bấm vào 1 dòng giao dịch sẽ chuyển thẳng sang AddEditTransactionActivity để chỉnh sửa.
+ * Bấm vào 1 dòng giao dịch sẽ mở TransactionDetailActivity để xem chi tiết (Sửa / Xóa) giống ở Trang chủ.
  */
 public class CategoryTransactionsActivity extends AppCompatActivity {
 
@@ -93,19 +93,19 @@ public class CategoryTransactionsActivity extends AppCompatActivity {
         adapter = new CategoryTransactionAdapter(this, rowList, categoryName, isExpenseMode);
         lvTransactions.setAdapter(adapter);
 
-        // Chạm vào dòng giao dịch (bỏ qua dòng Header) -> mở AddEditTransactionActivity để chỉnh sửa nhanh
+        // Chạm vào dòng giao dịch (bỏ qua dòng Header) -> mở TransactionDetailActivity để xem chi tiết (giống Trang chủ)
         lvTransactions.setOnItemClickListener((parent, view, position, id) -> {
             RowItem clicked = rowList.get(position);
             if (!clicked.isHeader && clicked.transaction != null) {
-                Intent editIntent = new Intent(this, AddEditTransactionActivity.class);
-                editIntent.putExtra(AddEditTransactionActivity.EXTRA_TRANSACTION_ID, clicked.transaction.getTransactionId());
-                startActivity(editIntent);
+                Intent detailIntent = new Intent(this, TransactionDetailActivity.class);
+                detailIntent.putExtra(TransactionDetailActivity.EXTRA_TRANSACTION_ID, clicked.transaction.getTransactionId());
+                startActivity(detailIntent);
             }
         });
     }
 
     /**
-     * Tự động tải lại danh sách mỗi khi quay về màn hình (sau khi sửa giao dịch ở AddEditTransactionActivity).
+     * Tự động tải lại danh sách mỗi khi quay về màn hình (sau khi sửa hoặc xóa giao dịch ở TransactionDetailActivity).
      */
     @Override
     protected void onResume() {

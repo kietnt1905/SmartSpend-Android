@@ -22,7 +22,7 @@ import java.util.List;
  * Adapter hiển thị danh sách giao dịch gom nhóm theo từng ngày trong ListView (CategoryTransactionsActivity).
  * Hỗ trợ 2 kiểu dòng khác nhau (Multi-view-type):
  * - TYPE_HEADER (0): Dòng tiêu đề ngày + tổng tiền của ngày đó (`item_tx_date_header.xml`), không cho click.
- * - TYPE_ITEM   (1): Thẻ 1 giao dịch (`item_recent_transaction.xml` tái sử dụng từ HomeFragment), cho phép click để sửa.
+ * - TYPE_ITEM   (1): Thẻ 1 giao dịch (`item_recent_transaction.xml` tái sử dụng từ HomeFragment), cho phép click để xem chi tiết.
  */
 public class CategoryTransactionAdapter extends BaseAdapter {
 
@@ -154,7 +154,7 @@ public class CategoryTransactionAdapter extends BaseAdapter {
             title = tx.getTitle();
         }
         tvTitle.setText(title);
-        tvSub.setText("Chạm để chỉnh sửa • " + DateUtils.formatToDisplay(tx.getTransactionDate()));
+        tvSub.setText("Chạm để xem chi tiết • " + DateUtils.formatToDisplay(tx.getTransactionDate()));
         tvSub.setTextColor(Color.parseColor("#0A6847"));
 
         // Định dạng số tiền kèm dấu +/- và nền màu xanh/đỏ theo loại Thu/Chi
